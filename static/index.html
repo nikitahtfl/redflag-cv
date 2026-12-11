@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RedFlag.CV — Вскрой вакансию. Прожарь резюме.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-glow"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">RedFlag<span>.CV</span></span>
+        <span class="pill-tag" id="engineBadge">Smart Engine</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn-ghost" id="toggleSettingsBtn" type="button">⚙️ AI-ключ (опционально)</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="settings-drawer hidden" id="settingsDrawer">
+    <div class="container settings-box">
+      <div class="settings-header">
+        <div>
+          <h3>Подключить свой бесплатный AI-ключ (BYOK)</h3>
+          <p>По умолчанию работает встроенный умный анализатор ($0). Хочешь глубокую нейросетевую прожарку — вставь бесплатный ключ <strong>Groq</strong>, <strong>Gemini</strong> или <strong>OpenRouter</strong>. Ключ хранится только у тебя в браузере.</p>
+        </div>
+        <button class="btn-icon" id="closeSettingsBtn" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="settings-grid">
+        <label>
+          <span>Провайдер</span>
+          <select id="providerSelect">
+            <option value="gemini">Google Gemini (бесплатный тир)</option>
+            <option value="groq">Groq (быстрый, бесплатный тир)</option>
+            <option value="openrouter">OpenRouter (:free модели)</option>
+            <option value="openai">OpenAI</option>
+          </select>
+        </label>
+        <label>
+          <span>API-ключ (необязательно)</span>
+          <input type="password" id="apiKeyInput" placeholder="gsk_... или AIza..." autocomplete="off" />
+        </label>
+        <div class="settings-btn-wrap">
+          <button class="btn-secondary" id="saveSettingsBtn" type="button">Сохранить</button>
+          <button class="btn-ghost" id="clearSettingsBtn" type="button">Сбросить</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-kicker">🔥 Детектор токсичных вакансий + ATS-доработка резюме</div>
+      <h1>Вскрой <span class="accent-red">красные флаги</span> компании и исправь резюме под оффер</h1>
+      <p class="hero-sub">
+        Вставь требования вакансии и своё резюме (или загрузи PDF). За 5 секунд найдём подвохи работодателя,
+        слабые места твоего резюме и соберём готовую усиленную версию под эту роль.
+      </p>
+
+      <div class="presets-bar" id="presetsBar">
+        <span class="presets-label">Тест в 1 клик:</span>
+        <!-- Filled dynamically from /api/presets -->
+      </div>
+    </section>
+
+    <section class="workspace-grid">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>1. Требования компании</h2>
+            <p>Скопируй текст вакансии с hh.ru, Хабр Карьеры, LinkedIn или Telegram</p>
+          </div>
+          <button class="btn-mini" id="clearVacancyBtn" type="button">Очистить</button>
+        </div>
+        <textarea
+          id="vacancyInput"
+          rows="11"
+          placeholder="Вставь сюда описание вакансии: обязанности, требования, условия, вилку..."
+        ></textarea>
+        <div class="panel-foot">
+          <span id="vacancyCount">0 символов</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>2. Твоё резюме</h2>
+            <p>Вставь текст или загрузи файл (.pdf, .txt, .md)</p>
+          </div>
+          <div class="panel-actions">
+            <label class="upload-btn" for="resumeFileInput">📎 Загрузить PDF/TXT</label>
+            <input type="file" id="resumeFileInput" accept=".pdf,.txt,.md,.rtf" hidden />
+            <button class="btn-mini" id="clearResumeBtn" type="button">Очистить</button>
+          </div>
+        </div>
+        <textarea
+          id="resumeInput"
+          rows="11"
+          placeholder="Вставь сюда текст резюме или перетащи/загрузи PDF..."
+        ></textarea>
+        <div class="panel-foot">
+          <span id="resumeCount">0 символов</span>
+          <span id="uploadStatus" class="upload-status"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="action-bar">
+      <div class="mode-switch" role="group" aria-label="Тон разбора">
+        <button type="button" class="mode-btn active" data-mode="roast">🔥 Прожарка (честно и остро)</button>
+        <button type="button" class="mode-btn" data-mode="pro">💼 Строгий HR-аудит</button>
+      </div>
+
+      <button type="button" class="btn-primary" id="analyzeBtn">
+        <span class="btn-text">Проверить и улучшить резюме</span>
+        <span class="btn-spinner hidden" id="analyzeSpinner"></span>
+      </button>
+    </section>
+
+    <div class="error-banner hidden" id="errorBanner"></div>
+
+    <!-- RESULTS DASHBOARD -->
+    <section class="results hidden" id="resultsSection">
+      <div class="verdict-card">
+        <div class="score-ring-wrap">
+          <svg class="score-ring" viewBox="0 0 120 120">
+            <circle class="ring-bg" cx="60" cy="60" r="52" />
+            <circle class="ring-fg" id="scoreRing" cx="60" cy="60" r="52" />
+          </svg>
+          <div class="score-value">
+            <span id="scoreNumber">0</span>%
+            <small>MATCH</small>
+          </div>
+        </div>
+
+        <div class="verdict-info">
+          <div class="verdict-meta">
+            <span class="meta-pill" id="resultModePill">🔥 Прожарка</span>
+            <span class="meta-pill meta-engine" id="resultEnginePill">Smart Engine</span>
+          </div>
+          <h2 id="verdictText">Вердикт...</h2>
+          <div class="skills-summary">
+            <div class="skills-group">
+              <span class="skills-label">✅ Совпало:</span>
+              <div class="chips" id="matchedSkills"></div>
+            </div>
+            <div class="skills-group">
+              <span class="skills-label">⚠️ Не хватает под ATS:</span>
+              <div class="chips" id="missingSkills"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="verdict-cta">
+          <button type="button" class="btn-tiktok" id="openCardModalBtn">
+            📸 Карточка 9:16 для TikTok / Сторис
+          </button>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="flags" type="button">🚩 Красные флаги компании <span class="tab-count" id="flagsCount">0</span></button>
+        <button class="tab-btn" data-tab="weaknesses" type="button">💀 Минусы резюме <span class="tab-count" id="weaknessesCount">0</span></button>
+        <button class="tab-btn" data-tab="rewrites" type="button">✨ Было → Стало <span class="tab-count" id="rewritesCount">0</span></button>
+        <button class="tab-btn" data-tab="fixed" type="button">📄 Готовое резюме и отклик</button>
+      </div>
+
+      <div class="tab-panels">
+        <div class="tab-panel active" id="tab-flags">
+          <div class="cards-list" id="flagsList"></div>
+        </div>
+
+        <div class="tab-panel" id="tab-weaknesses">
+          <div class="cards-list" id="weaknessesList"></div>
+        </div>
+
+        <div class="tab-panel" id="tab-rewrites">
+          <div class="summary-box">
+            <div class="box-head">
+              <h3>Усиленное Summary под эту вакансию</h3>
+              <button class="btn-mini" id="copySummaryBtn" type="button">Копировать</button>
+            </div>
+            <p id="tailoredSummaryText"></p>
+          </div>
+          <div class="rewrites-list" id="rewritesList"></div>
+        </div>
+
+        <div class="tab-panel" id="tab-fixed">
+          <div class="paywall-gate hidden" id="paywallGate">
+            <div class="paywall-inner">
+              <h3>🔒 Полная пересборка резюме и отклик — в PRO-доступе</h3>
+              <p>Бесплатно ты уже увидел красные флаги и дыры резюме. Разблокируй готовый переписанный текст под ATS и сопроводительное сообщение.</p>
+              <div class="paywall-actions">
+                <a class="btn-primary" id="payLinkBtn" href="https://t.me/your_username" target="_blank" rel="noopener">Получить PRO-доступ</a>
+                <div class="promo-box">
+                  <input type="text" id="promoInput" placeholder="Промокод (напр. WEEKEND100)" />
+                  <button class="btn-secondary" id="unlockPromoBtn" type="button">Активировать</button>
+                </div>
+              </div>
+              <small id="promoError" class="promo-error"></small>
+            </div>
+          </div>
+
+          <div class="fixed-grid" id="fixedContent">
+            <div class="output-card">
+              <div class="box-head">
+                <h3>Готовое резюме под вакансию</h3>
+                <div class="btn-row">
+                  <button class="btn-mini" id="copyResumeBtn" type="button">Копировать</button>
+                  <button class="btn-mini" id="downloadMdBtn" type="button">Скачать .md</button>
+                  <button class="btn-mini" id="printResumeBtn" type="button">PDF / Печать</button>
+                </div>
+              </div>
+              <pre class="code-output" id="rewrittenResumeOutput"></pre>
+            </div>
+
+            <div class="output-card">
+              <div class="box-head">
+                <h3>Сопроводительное письмо (Telegram / hh.ru)</h3>
+                <button class="btn-mini" id="copyCoverBtn" type="button">Копировать</button>
+              </div>
+              <pre class="code-output" id="coverLetterOutput"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- TIKTOK 9:16 CARD MODAL -->
+  <div class="modal hidden" id="cardModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-head">
+        <h3 id="modalTitle">📸 Карточка 9:16 для TikTok / Reels / Stories</h3>
+        <button class="btn-icon" id="closeModalBtn" type="button">✕</button>
+      </div>
+      <div class="canvas-preview-wrap">
+        <canvas id="tiktokCanvas" width="1080" height="1920"></canvas>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-primary" id="downloadCardBtn" type="button">⬇️ Скачать PNG (1080×1920)</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>RedFlag.CV — честный разбор вакансий и резюме без воды.</span>
+      <span>Сделано за выходные 🚀</span>
+    </div>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
