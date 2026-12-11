@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: redflag-cv
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: ENABLE_PAYWALL
+        value: "false"
+      - key: DAILY_FREE_LIMIT
+        value: "25"
