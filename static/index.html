@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RedFlag.io — Анализ вакансий и адаптация резюме</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -31,6 +32,9 @@
         </p>
         <div class="presets-row" id="presetsBar">
           <span class="presets-label">Примеры:</span>
+          <button type="button" class="preset-chip" data-preset-id="toxic_startup_jun">Python-разработчик</button>
+          <button type="button" class="preset-chip" data-preset-id="ninja_frontend">Frontend-разработчик</button>
+          <button type="button" class="preset-chip" data-preset-id="corp_product">Product Manager</button>
         </div>
       </div>
     </section>
@@ -43,15 +47,16 @@
             <div class="workspace-grid">
               <div class="input-column">
                 <div class="column-head">
-                  <div>
+                  <div class="column-top-row">
                     <label class="column-title" for="vacancyInput">Требования вакансии</label>
-                    <p class="column-hint">Описание роли, задачи и условия.</p>
+                    <button class="link-quiet" id="clearVacancyBtn" type="button">Очистить</button>
                   </div>
-                  <button class="link-quiet" id="clearVacancyBtn" type="button">Очистить</button>
+                  <p class="column-hint">Описание роли, задачи и условия.</p>
                 </div>
                 <textarea
                   id="vacancyInput"
                   rows="11"
+                  maxlength="16000"
                   placeholder="Вставьте текст вакансии…"
                 ></textarea>
                 <div class="column-foot">
@@ -63,27 +68,28 @@
 
               <div class="input-column">
                 <div class="column-head">
-                  <div>
+                  <div class="column-top-row">
                     <label class="column-title" for="resumeInput">Резюме кандидата</label>
-                    <p class="column-hint">Текст резюме или файл PDF / TXT.</p>
+                    <div class="column-actions">
+                      <label class="upload-trigger" for="resumeFileInput" id="uploadTriggerLabel">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="17 8 12 3 7 8" />
+                          <line x1="12" y1="3" x2="12" y2="15" />
+                        </svg>
+                        <span>PDF / TXT</span>
+                      </label>
+                      <input type="file" id="resumeFileInput" accept=".pdf,.txt,.md,.rtf" hidden />
+                      <button class="link-quiet" id="clearResumeBtn" type="button">Очистить</button>
+                    </div>
                   </div>
-                  <div class="column-actions">
-                    <label class="upload-trigger" for="resumeFileInput">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
-                      <span>Загрузить файл</span>
-                    </label>
-                    <input type="file" id="resumeFileInput" accept=".pdf,.txt,.md,.rtf" hidden />
-                    <button class="link-quiet" id="clearResumeBtn" type="button">Очистить</button>
-                  </div>
+                  <p class="column-hint">Вставьте текст или перетащите файл.</p>
                 </div>
                 <textarea
                   id="resumeInput"
                   rows="11"
-                  placeholder="Вставьте текст резюме или загрузите файл…"
+                  maxlength="16000"
+                  placeholder="Вставьте текст резюме или перетащите файл PDF / TXT…"
                 ></textarea>
                 <div class="column-foot">
                   <span id="resumeCount">0 символов</span>
@@ -103,7 +109,7 @@
               </button>
             </div>
 
-            <!-- Apple Intelligence Analyzing Overlay -->
+            <!-- Diffused Apple Intelligence Analyzing Overlay -->
             <div class="intelligence-overlay hidden" id="intelligenceOverlay" role="status" aria-live="polite">
               <div class="intelligence-orb" aria-hidden="true">
                 <span class="orb-layer orb-layer-1"></span>
@@ -306,46 +312,48 @@
   <div class="modal hidden" id="cookieModal" role="dialog" aria-modal="true" aria-labelledby="cookieModalTitle">
     <div class="modal-backdrop" data-close-modal="cookieModal"></div>
     <div class="modal-sheet">
-      <div class="modal-head">
-        <h3 id="cookieModalTitle">Настройки файлов cookie</h3>
-        <button class="modal-close" type="button" data-close-modal="cookieModal" aria-label="Закрыть">&times;</button>
-      </div>
-      <p class="modal-intro">
-        Выберите категории файлов cookie, которые разрешено использовать в вашем браузере. Изменения применяются немедленно.
-      </p>
-      <div class="cookie-option">
-        <div>
-          <h4>Обязательные файлы cookie</h4>
-          <p>Обеспечивают работу сессии (<code>rf_session_id</code>), защиту от злоупотреблений и хранение вашего выбора согласия (<code>rf_cookie_consent</code>).</p>
+      <div class="modal-scroll">
+        <div class="modal-head">
+          <h3 id="cookieModalTitle">Настройки файлов cookie</h3>
+          <button class="modal-close" type="button" data-close-modal="cookieModal" aria-label="Закрыть">&times;</button>
         </div>
-        <label class="apple-switch disabled" aria-label="Обязательные файлы cookie всегда включены">
-          <input type="checkbox" checked disabled />
-          <span class="switch-slider"></span>
-        </label>
-      </div>
-      <div class="cookie-option">
-        <div>
-          <h4>Функциональные файлы cookie</h4>
-          <p>Запоминают выбранный формат отчёта (<code>rf_mode</code>) и локальные черновики введённых текстов для удобства при повторном визите.</p>
+        <p class="modal-intro">
+          Выберите категории файлов cookie, которые разрешено использовать в вашем браузере. Изменения применяются немедленно.
+        </p>
+        <div class="cookie-option">
+          <div>
+            <h4>Обязательные файлы cookie</h4>
+            <p>Обеспечивают работу сессии (<code>rf_session_id</code>), защиту от злоупотреблений и хранение вашего выбора согласия (<code>rf_cookie_consent</code>).</p>
+          </div>
+          <label class="apple-switch disabled" aria-label="Обязательные файлы cookie всегда включены">
+            <input type="checkbox" checked disabled />
+            <span class="switch-slider"></span>
+          </label>
         </div>
-        <label class="apple-switch">
-          <input type="checkbox" id="prefCookiesToggle" checked />
-          <span class="switch-slider"></span>
-        </label>
-      </div>
-      <div class="cookie-option">
-        <div>
-          <h4>Аналитика качества</h4>
-          <p>Помогает оценивать востребованность разделов отчёта в обезличенном виде без передачи текстов резюме.</p>
+        <div class="cookie-option">
+          <div>
+            <h4>Функциональные файлы cookie</h4>
+            <p>Запоминают выбранный формат отчёта (<code>rf_mode</code>) и локальные черновики введённых текстов для удобства при повторном визите.</p>
+          </div>
+          <label class="apple-switch">
+            <input type="checkbox" id="prefCookiesToggle" checked />
+            <span class="switch-slider"></span>
+          </label>
         </div>
-        <label class="apple-switch">
-          <input type="checkbox" id="analyticsCookiesToggle" />
-          <span class="switch-slider"></span>
-        </label>
-      </div>
-      <div class="modal-actions">
-        <button type="button" class="btn-apple-secondary" id="saveCookiePrefsBtn">Сохранить выбор</button>
-        <button type="button" class="btn-apple-primary" id="acceptAllModalBtn">Принять все</button>
+        <div class="cookie-option">
+          <div>
+            <h4>Аналитика качества</h4>
+            <p>Помогает оценивать востребованность разделов отчёта в обезличенном виде без передачи текстов резюме.</p>
+          </div>
+          <label class="apple-switch">
+            <input type="checkbox" id="analyticsCookiesToggle" />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-apple-secondary" id="saveCookiePrefsBtn">Сохранить выбор</button>
+          <button type="button" class="btn-apple-primary" id="acceptAllModalBtn">Принять все</button>
+        </div>
       </div>
     </div>
   </div>
@@ -354,13 +362,15 @@
   <div class="modal hidden" id="legalModal" role="dialog" aria-modal="true" aria-labelledby="legalModalTitle">
     <div class="modal-backdrop" data-close-modal="legalModal"></div>
     <div class="modal-sheet modal-sheet-wide">
-      <div class="modal-head">
-        <h3 id="legalModalTitle">Документ</h3>
-        <button class="modal-close" type="button" data-close-modal="legalModal" aria-label="Закрыть">&times;</button>
-      </div>
-      <div class="legal-body" id="legalModalBody"></div>
-      <div class="modal-actions">
-        <button type="button" class="btn-apple-primary" data-close-modal="legalModal">Закрыть</button>
+      <div class="modal-scroll">
+        <div class="modal-head">
+          <h3 id="legalModalTitle">Документ</h3>
+          <button class="modal-close" type="button" data-close-modal="legalModal" aria-label="Закрыть">&times;</button>
+        </div>
+        <div class="legal-body" id="legalModalBody"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-apple-primary" data-close-modal="legalModal">Закрыть</button>
+        </div>
       </div>
     </div>
   </div>
@@ -369,15 +379,17 @@
   <div class="modal hidden" id="cardModal" role="dialog" aria-modal="true" aria-labelledby="cardModalTitle">
     <div class="modal-backdrop" data-close-modal="cardModal"></div>
     <div class="modal-sheet">
-      <div class="modal-head">
-        <h3 id="cardModalTitle">Экспорт итоговой карточки</h3>
-        <button class="modal-close" type="button" data-close-modal="cardModal" aria-label="Закрыть">&times;</button>
-      </div>
-      <div class="canvas-preview-wrap">
-        <canvas id="summaryCanvas" width="1080" height="1920"></canvas>
-      </div>
-      <div class="modal-actions modal-actions-center">
-        <button class="btn-apple-primary" id="downloadCardBtn" type="button">Скачать PNG (1080&times;1920)</button>
+      <div class="modal-scroll">
+        <div class="modal-head">
+          <h3 id="cardModalTitle">Экспорт итоговой карточки</h3>
+          <button class="modal-close" type="button" data-close-modal="cardModal" aria-label="Закрыть">&times;</button>
+        </div>
+        <div class="canvas-preview-wrap">
+          <canvas id="summaryCanvas" width="1080" height="1920"></canvas>
+        </div>
+        <div class="modal-actions modal-actions-center">
+          <button class="btn-apple-primary" id="downloadCardBtn" type="button">Скачать PNG (1080&times;1920)</button>
+        </div>
       </div>
     </div>
   </div>

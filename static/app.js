@@ -1,7 +1,11 @@
+const MAX_TEXT_CHARS = 15000;
+const MIN_TEXT_CHARS = 25;
+
 const state = {
   mode: "pro",
   presets: [],
   lastResult: null,
+  isAnalyzing: false,
   paywallEnabled: false,
   proUnlocked: false,
   consent: {
@@ -65,6 +69,7 @@ const els = {
   resumeCount: document.getElementById("resumeCount"),
   clearVacancyBtn: document.getElementById("clearVacancyBtn"),
   clearResumeBtn: document.getElementById("clearResumeBtn"),
+  uploadTriggerLabel: document.getElementById("uploadTriggerLabel"),
   resumeFileInput: document.getElementById("resumeFileInput"),
   uploadStatus: document.getElementById("uploadStatus"),
   analyzeBtn: document.getElementById("analyzeBtn"),
@@ -118,9 +123,33 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
+function pluralChars(n) {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return `${n} символов`;
+  if (last === 1) return `${n} символ`;
+  if (last >= 2 && last <= 4) return `${n} символа`;
+  return `${n} символов`;
+}
+
+function formatCounter(el, rawValue) {
+  const trimmedLen = rawValue.trim().length;
+  if (trimmedLen > MAX_TEXT_CHARS) {
+    el.textContent = `${trimmedLen.toLocaleString("ru-RU")} / ${MAX_TEXT_CHARS.toLocaleString("ru-RU")} — превышен лимит`;
+    el.classList.add("char-over");
+  } else {
+    el.textContent = pluralChars(trimmedLen);
+    el.classList.remove("char-over");
+  }
+}
+
 function updateCounts() {
-  els.vacancyCount.textContent = `${els.vacancyInput.value.length} символов`;
-  els.resumeCount.textContent = `${els.resumeInput.value.length} символов`;
+  formatCounter(els.vacancyCount, els.vacancyInput.value);
+  formatCounter(els.resumeCount, els.resumeInput.value);
+}
+
+function clearPresetHighlight() {
+  document.querySelectorAll(".preset-chip").forEach((c) => c.classList.remove("active"));
 }
 
 function showError(msg) {
@@ -129,8 +158,37 @@ function showError(msg) {
     els.errorBanner.textContent = "";
     return;
   }
-  els.errorBanner.textContent = msg;
+  els.errorBanner.textContent = String(msg);
   els.errorBanner.classList.remove("hidden");
+}
+
+function normalizeCompare(text) {
+  return String(text || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function hasMeaningfulWords(text) {
+  const matches = String(text || "").match(/[A-Za-zА-Яа-яЁё]{2,}/g);
+  return Boolean(matches && matches.length >= 3);
+}
+
+async function parseResponseSafe(res, fallbackMsg) {
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (res.ok) return data;
+
+  let msg = fallbackMsg;
+  if (data && typeof data.detail === "string" && data.detail.trim()) {
+    msg = data.detail.trim();
+  } else if (data && Array.isArray(data.detail) && data.detail.length) {
+    const first = data.detail[0];
+    msg = typeof first === "string" ? first : String(first?.msg || fallbackMsg);
+  }
+  throw new Error(msg);
 }
 
 function setModeUI(mode) {
@@ -171,6 +229,52 @@ function restoreDraftsIfAllowed() {
   }
 }
 
+function setCookieBannerVisible(visible) {
+  els.cookieBanner.classList.toggle("hidden", !visible);
+  document.body.classList.toggle("cookie-banner-open", visible);
+}
+
+function anyModalOpen() {
+  return ["cookieModal", "legalModal", "cardModal"].some((id) => {
+    const m = document.getElementById(id);
+    return m && !m.classList.contains("hidden");
+  });
+}
+
+function closeAllModals() {
+  ["cookieModal", "legalModal", "cardModal"].forEach((id) => {
+    const m = document.getElementById(id);
+    if (m) m.classList.add("hidden");
+  });
+  document.body.classList.remove("modal-open");
+  if (!state.consent.decided) {
+    setCookieBannerVisible(true);
+  }
+}
+
+function openModal(id) {
+  closeAllModals();
+  const modal = document.getElementById(id);
+  if (!modal) return;
+  // Hide cookie banner while modal is open so they never visually stack
+  setCookieBannerVisible(false);
+  modal.classList.remove("hidden");
+  document.body.classList.add("modal-open");
+  const scroller = modal.querySelector(".modal-scroll");
+  if (scroller) scroller.scrollTop = 0;
+}
+
+function closeModal(id) {
+  const modal = document.getElementById(id);
+  if (modal) modal.classList.add("hidden");
+  if (!anyModalOpen()) {
+    document.body.classList.remove("modal-open");
+    if (!state.consent.decided) {
+      setCookieBannerVisible(true);
+    }
+  }
+}
+
 async function saveCookieConsent(preferences, analytics) {
   try {
     const res = await fetch("/api/consent", {
@@ -206,18 +310,8 @@ async function saveCookieConsent(preferences, analytics) {
     clearOptionalStorage();
   }
 
-  els.cookieBanner.classList.add("hidden");
-  els.cookieModal.classList.add("hidden");
-}
-
-function openModal(id) {
-  const modal = document.getElementById(id);
-  if (modal) modal.classList.remove("hidden");
-}
-
-function closeModal(id) {
-  const modal = document.getElementById(id);
-  if (modal) modal.classList.add("hidden");
+  closeModal("cookieModal");
+  setCookieBannerVisible(false);
 }
 
 function openCookiePreferences() {
@@ -233,6 +327,52 @@ function openLegalDoc(key) {
   els.legalModalBody.innerHTML = doc.html;
   openModal("legalModal");
 }
+
+function applyPresetById(id, btn) {
+  if (state.isAnalyzing) return;
+  const preset = state.presets.find((p) => p.id === id);
+  if (!preset) return;
+  clearPresetHighlight();
+  if (btn) btn.classList.add("active");
+  els.vacancyInput.value = preset.vacancy;
+  els.resumeInput.value = preset.resume;
+  els.uploadStatus.textContent = "";
+  updateCounts();
+  persistDraftsIfAllowed();
+  showError("");
+}
+
+function bindPresets() {
+  const existingBtns = els.presetsBar.querySelectorAll(".preset-chip");
+  if (existingBtns.length && state.presets.length) {
+    existingBtns.forEach((btn) => {
+      const preset = state.presets.find((p) => p.id === btn.dataset.presetId);
+      if (preset) {
+        btn.textContent = preset.badge;
+        btn.title = preset.title;
+      }
+    });
+    return;
+  }
+
+  els.presetsBar.innerHTML = `<span class="presets-label">Примеры:</span>`;
+  state.presets.forEach((preset) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preset-chip";
+    btn.dataset.presetId = preset.id;
+    btn.textContent = preset.badge;
+    btn.title = preset.title;
+    els.presetsBar.appendChild(btn);
+  });
+}
+
+// Delegated preset click handler works both immediately and after hydration
+els.presetsBar.addEventListener("click", (e) => {
+  const btn = e.target.closest(".preset-chip");
+  if (!btn || state.isAnalyzing) return;
+  applyPresetById(btn.dataset.presetId, btn);
+});
 
 async function init() {
   try {
@@ -257,7 +397,7 @@ async function init() {
     if (presetsRes.ok) {
       const p = await presetsRes.json();
       state.presets = p.presets || [];
-      renderPresets();
+      bindPresets();
     }
 
     if (consentRes.ok) {
@@ -271,8 +411,8 @@ async function init() {
       if (c.preferred_mode) {
         setModeUI(c.preferred_mode);
       }
-      if (!state.consent.decided) {
-        els.cookieBanner.classList.remove("hidden");
+      if (!state.consent.decided && !anyModalOpen()) {
+        setCookieBannerVisible(true);
       } else {
         restoreDraftsIfAllowed();
       }
@@ -284,78 +424,88 @@ async function init() {
   updateCounts();
 }
 
-function renderPresets() {
-  state.presets.forEach((preset) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "preset-chip";
-    btn.textContent = preset.badge;
-    btn.title = preset.title;
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".preset-chip").forEach((c) => c.classList.remove("active"));
-      btn.classList.add("active");
-      els.vacancyInput.value = preset.vacancy;
-      els.resumeInput.value = preset.resume;
-      els.uploadStatus.textContent = "";
-      updateCounts();
-      persistDraftsIfAllowed();
-      showError("");
-    });
-    els.presetsBar.appendChild(btn);
-  });
-}
-
 // Inputs & File Upload
 els.vacancyInput.addEventListener("input", () => {
+  clearPresetHighlight();
   updateCounts();
   persistDraftsIfAllowed();
 });
+
 els.resumeInput.addEventListener("input", () => {
+  clearPresetHighlight();
   updateCounts();
   persistDraftsIfAllowed();
 });
 
 els.clearVacancyBtn.addEventListener("click", () => {
+  if (state.isAnalyzing) return;
   els.vacancyInput.value = "";
-  document.querySelectorAll(".preset-chip").forEach((c) => c.classList.remove("active"));
+  clearPresetHighlight();
   updateCounts();
   persistDraftsIfAllowed();
+  showError("");
 });
 
 els.clearResumeBtn.addEventListener("click", () => {
+  if (state.isAnalyzing) return;
   els.resumeInput.value = "";
   els.uploadStatus.textContent = "";
-  document.querySelectorAll(".preset-chip").forEach((c) => c.classList.remove("active"));
+  clearPresetHighlight();
   updateCounts();
   persistDraftsIfAllowed();
+  showError("");
 });
 
-els.resumeFileInput.addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
+async function handleResumeFile(file) {
+  if (!file || state.isAnalyzing) return;
   els.uploadStatus.textContent = "Извлечение текста…";
   showError("");
   const formData = new FormData();
   formData.append("file", file);
   try {
     const res = await fetch("/api/parse-resume", { method: "POST", body: formData });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Не удалось прочитать файл.");
-    els.resumeInput.value = data.text;
+    const data = await parseResponseSafe(res, "Не удалось прочитать файл.");
+    els.resumeInput.value = data.text || "";
     els.uploadStatus.textContent = `Загружен: ${data.filename}`;
+    clearPresetHighlight();
     updateCounts();
     persistDraftsIfAllowed();
   } catch (err) {
     els.uploadStatus.textContent = "";
     showError(err.message);
-  } finally {
-    e.target.value = "";
   }
+}
+
+els.resumeFileInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  await handleResumeFile(file);
+  e.target.value = "";
+});
+
+// Prevent accidental full-page navigation on file drop; allow dropping onto resume field
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+els.resumeInput.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  if (!state.isAnalyzing) els.resumeInput.classList.add("drag-over");
+});
+els.resumeInput.addEventListener("dragleave", () => {
+  els.resumeInput.classList.remove("drag-over");
+});
+els.resumeInput.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  els.resumeInput.classList.remove("drag-over");
+  const file = e.dataTransfer?.files?.[0];
+  if (file) await handleResumeFile(file);
 });
 
 // Mode Switcher
 document.querySelectorAll(".seg-btn").forEach((btn) => {
-  btn.addEventListener("click", () => setModeUI(btn.dataset.mode));
+  btn.addEventListener("click", () => {
+    if (state.isAnalyzing) return;
+    setModeUI(btn.dataset.mode);
+  });
 });
 
 // Tabs
@@ -372,15 +522,29 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   });
 });
 
-// Apple Intelligence Animation Controller
+// Apple Intelligence Animation & UI Lock Controller
 let stepTimer = null;
+
+function setWorkspaceLocked(locked) {
+  state.isAnalyzing = locked;
+  els.analyzeBtn.disabled = locked;
+  els.clearVacancyBtn.disabled = locked;
+  els.clearResumeBtn.disabled = locked;
+  els.resumeFileInput.disabled = locked;
+  els.uploadTriggerLabel.classList.toggle("disabled", locked);
+  document.querySelectorAll(".preset-chip, .seg-btn").forEach((b) => {
+    b.disabled = locked;
+  });
+}
 
 function startIntelligenceAnimation() {
   let idx = 0;
+  setWorkspaceLocked(true);
   els.intelligenceStepText.textContent = ANALYSIS_STEPS[0];
+  els.intelligenceStepText.style.opacity = "1";
+  els.intelligenceStepText.style.filter = "blur(0)";
   els.intelligenceFrame.classList.add("is-analyzing");
   els.intelligenceOverlay.classList.remove("hidden");
-  els.analyzeBtn.disabled = true;
 
   stepTimer = window.setInterval(() => {
     idx = (idx + 1) % ANALYSIS_STEPS.length;
@@ -401,17 +565,34 @@ function stopIntelligenceAnimation() {
   }
   els.intelligenceFrame.classList.remove("is-analyzing");
   els.intelligenceOverlay.classList.add("hidden");
-  els.analyzeBtn.disabled = false;
+  setWorkspaceLocked(false);
 }
 
 // Analyze Action
 els.analyzeBtn.addEventListener("click", async () => {
+  if (state.isAnalyzing) return;
   showError("");
+
   const vacancy = els.vacancyInput.value.trim();
   const resume = els.resumeInput.value.trim();
 
-  if (vacancy.length < 25 || resume.length < 25) {
-    showError("Заполните оба поля (минимум 25 символов в каждом) или выберите готовый пример выше.");
+  if (vacancy.length < MIN_TEXT_CHARS || resume.length < MIN_TEXT_CHARS) {
+    showError(`Заполните оба поля (минимум ${MIN_TEXT_CHARS} символов в каждом) или выберите готовый пример выше.`);
+    return;
+  }
+
+  if (vacancy.length > MAX_TEXT_CHARS || resume.length > MAX_TEXT_CHARS) {
+    showError(`Слишком длинный текст: сократите каждое поле до ${MAX_TEXT_CHARS.toLocaleString("ru-RU")} символов.`);
+    return;
+  }
+
+  if (!hasMeaningfulWords(vacancy) || !hasMeaningfulWords(resume)) {
+    showError("Введите осмысленный текст вакансии и резюме (минимум несколько слов в каждом поле).");
+    return;
+  }
+
+  if (normalizeCompare(vacancy) === normalizeCompare(resume)) {
+    showError("В оба поля вставлен одинаковый текст. Укажите требования вакансии слева, а резюме кандидата — справа.");
     return;
   }
 
@@ -428,10 +609,8 @@ els.analyzeBtn.addEventListener("click", async () => {
         mode: state.mode,
       }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Не удалось выполнить анализ.");
+    const data = await parseResponseSafe(res, "Не удалось выполнить анализ. Повторите попытку.");
 
-    // Ensure smooth Apple Intelligence transition even on instant fallback
     const elapsed = Date.now() - startedAt;
     if (elapsed < 1100) {
       await new Promise((r) => setTimeout(r, 1100 - elapsed));
@@ -440,7 +619,7 @@ els.analyzeBtn.addEventListener("click", async () => {
     state.lastResult = data;
     renderResult(data);
   } catch (err) {
-    showError(err.message);
+    showError(err.message || "Не удалось выполнить анализ.");
   } finally {
     stopIntelligenceAnimation();
   }
@@ -543,8 +722,7 @@ els.unlockPromoBtn.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: els.promoInput.value }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Неверный промокод.");
+    await parseResponseSafe(res, "Неверный промокод.");
     localStorage.setItem("rf_pro_unlocked", "1");
     state.proUnlocked = true;
     applyPaywallState();
@@ -553,11 +731,36 @@ els.unlockPromoBtn.addEventListener("click", async () => {
   }
 });
 
-// Copy & Export Helpers
-function copyWithFeedback(text, btn) {
-  navigator.clipboard.writeText(text || "");
+// Safe Copy & Export Helpers
+async function copyWithFeedback(text, btn) {
+  const content = text || "";
+  let copied = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(content);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+
+  if (!copied) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = content;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch {
+      copied = false;
+    }
+  }
+
   const old = btn.textContent;
-  btn.textContent = "Скопировано";
+  btn.textContent = copied ? "Скопировано" : "Ошибка";
   setTimeout(() => (btn.textContent = old), 1400);
 }
 
@@ -601,29 +804,38 @@ document.querySelectorAll("[data-close-modal]").forEach((el) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    closeModal("cookieModal");
-    closeModal("legalModal");
-    closeModal("cardModal");
+  if (e.key === "Escape" && anyModalOpen()) {
+    closeAllModals();
   }
 });
 
-// Minimalist Corporate Light Card Generator (1080x1920 PNG)
-function wrapLines(ctx, text, maxWidth) {
-  const words = String(text || "").split(/\s+/);
+// Pure White & Black Corporate Card Generator (1080x1920 PNG) with clean ellipsis fitting
+function wrapLinesWithEllipsis(ctx, text, maxWidth, maxLines) {
+  const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
   const lines = [];
   let current = "";
-  for (const word of words) {
-    const test = current ? `${current} ${word}` : word;
-    if (ctx.measureText(test).width > maxWidth && current) {
-      lines.push(current);
-      current = word;
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
     } else {
-      current = test;
+      if (lines.length === maxLines - 1) {
+        let trimmed = current || word;
+        while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+          trimmed = trimmed.slice(0, -1).trimEnd();
+        }
+        lines.push(`${trimmed}…`);
+        return lines;
+      }
+      if (current) lines.push(current);
+      current = word;
     }
   }
   if (current) lines.push(current);
-  return lines;
+  return lines.slice(0, maxLines);
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r, fill, stroke) {
@@ -646,91 +858,90 @@ function drawSummaryCard(data) {
   const W = canvas.width;
   const H = canvas.height;
 
-  // Pure White background
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle top header
   ctx.fillStyle = "#000000";
   ctx.font = "600 44px -apple-system, Inter, sans-serif";
-  ctx.fillText("RedFlag.io", 72, 118);
+  ctx.fillText("RedFlag.io", 72, 114);
 
   ctx.fillStyle = "#525252";
   ctx.font = "400 26px -apple-system, Inter, sans-serif";
-  ctx.fillText("Отчёт по вакансии и резюме", 72, 158);
+  ctx.fillText("Отчёт по вакансии и резюме", 72, 154);
 
-  // Score Card
+  // Score Card (tall enough for 3 clean wrapped lines of verdict)
   const score = Number(data.match_score || 0);
   const scoreColor = score >= 50 ? "#0071e3" : "#000000";
-  drawRoundedRect(ctx, 72, 200, W - 144, 290, 32, "#ffffff", "#e5e5e5");
+  drawRoundedRect(ctx, 72, 194, W - 144, 326, 32, "#ffffff", "#e5e5e5");
 
   ctx.fillStyle = scoreColor;
-  ctx.font = "600 124px -apple-system, Inter, sans-serif";
-  ctx.fillText(`${score}%`, 112, 338);
+  ctx.font = "600 120px -apple-system, Inter, sans-serif";
+  ctx.fillText(`${score}%`, 112, 324);
 
   ctx.fillStyle = "#525252";
-  ctx.font = "500 26px -apple-system, Inter, sans-serif";
-  ctx.fillText("СОВПАДЕНИЕ С ТРЕБОВАНИЯМИ", 112, 386);
+  ctx.font = "500 24px -apple-system, Inter, sans-serif";
+  ctx.fillText("СОВПАДЕНИЕ С ТРЕБОВАНИЯМИ", 112, 368);
 
   ctx.fillStyle = "#000000";
-  ctx.font = "500 30px -apple-system, Inter, sans-serif";
-  const vLines = wrapLines(ctx, data.verdict, W - 224).slice(0, 2);
-  vLines.forEach((ln, idx) => ctx.fillText(ln, 112, 434 + idx * 38));
+  ctx.font = "500 28px -apple-system, Inter, sans-serif";
+  const vLines = wrapLinesWithEllipsis(ctx, data.verdict, W - 224, 3);
+  vLines.forEach((ln, idx) => ctx.fillText(ln, 112, 414 + idx * 36));
 
   // Section 1: Vacancy Risks
-  let y = 550;
+  let y = 574;
   ctx.fillStyle = "#525252";
-  ctx.font = "600 26px -apple-system, Inter, sans-serif";
+  ctx.font = "600 24px -apple-system, Inter, sans-serif";
   ctx.fillText("КЛЮЧЕВЫЕ РИСКИ ВАКАНСИИ", 72, y);
-  y += 28;
+  y += 24;
 
   const topFlags = (data.vacancy_red_flags || []).slice(0, 2);
   topFlags.forEach((f) => {
-    drawRoundedRect(ctx, 72, y, W - 144, 232, 24, "#ffffff", "#e5e5e5");
+    drawRoundedRect(ctx, 72, y, W - 144, 226, 24, "#ffffff", "#e5e5e5");
     ctx.fillStyle = "#000000";
-    ctx.fillRect(72, y + 26, 6, 180);
+    ctx.fillRect(72, y + 26, 6, 174);
 
     ctx.fillStyle = "#000000";
-    ctx.font = "600 30px -apple-system, Inter, sans-serif";
-    const tLines = wrapLines(ctx, f.title, W - 216).slice(0, 2);
-    tLines.forEach((ln, i) => ctx.fillText(ln, 112, y + 58 + i * 36));
+    ctx.font = "600 28px -apple-system, Inter, sans-serif";
+    const tLines = wrapLinesWithEllipsis(ctx, f.title, W - 216, 2);
+    tLines.forEach((ln, i) => ctx.fillText(ln, 112, y + 54 + i * 34));
 
     ctx.fillStyle = "#525252";
-    ctx.font = "400 26px -apple-system, Inter, sans-serif";
-    const eLines = wrapLines(ctx, f.explanation, W - 216).slice(0, 3);
-    eLines.forEach((ln, i) => ctx.fillText(ln, 112, y + 132 + i * 34));
-    y += 256;
+    ctx.font = "400 24px -apple-system, Inter, sans-serif";
+    const bodyStart = y + (tLines.length > 1 ? 124 : 98);
+    const eLines = wrapLinesWithEllipsis(ctx, f.explanation, W - 216, 3);
+    eLines.forEach((ln, i) => ctx.fillText(ln, 112, bodyStart + i * 31));
+    y += 248;
   });
 
   // Section 2: Resume Weaknesses
-  y += 28;
+  y += 24;
   ctx.fillStyle = "#525252";
-  ctx.font = "600 26px -apple-system, Inter, sans-serif";
+  ctx.font = "600 24px -apple-system, Inter, sans-serif";
   ctx.fillText("ЗОНЫ РОСТА РЕЗЮМЕ", 72, y);
-  y += 28;
+  y += 24;
 
   const topWeak = (data.resume_weaknesses || []).slice(0, 2);
   topWeak.forEach((w) => {
-    drawRoundedRect(ctx, 72, y, W - 144, 232, 24, "#ffffff", "#e5e5e5");
+    drawRoundedRect(ctx, 72, y, W - 144, 226, 24, "#ffffff", "#e5e5e5");
     ctx.fillStyle = "#0071e3";
-    ctx.fillRect(72, y + 26, 6, 180);
+    ctx.fillRect(72, y + 26, 6, 174);
 
     ctx.fillStyle = "#000000";
-    ctx.font = "600 30px -apple-system, Inter, sans-serif";
-    const tLines = wrapLines(ctx, w.title, W - 216).slice(0, 2);
-    tLines.forEach((ln, i) => ctx.fillText(ln, 112, y + 58 + i * 36));
+    ctx.font = "600 28px -apple-system, Inter, sans-serif";
+    const tLines = wrapLinesWithEllipsis(ctx, w.title, W - 216, 2);
+    tLines.forEach((ln, i) => ctx.fillText(ln, 112, y + 54 + i * 34));
 
     ctx.fillStyle = "#525252";
-    ctx.font = "400 26px -apple-system, Inter, sans-serif";
-    const dLines = wrapLines(ctx, w.detail, W - 216).slice(0, 3);
-    dLines.forEach((ln, i) => ctx.fillText(ln, 112, y + 132 + i * 34));
-    y += 256;
+    ctx.font = "400 24px -apple-system, Inter, sans-serif";
+    const bodyStart = y + (tLines.length > 1 ? 124 : 98);
+    const dLines = wrapLinesWithEllipsis(ctx, w.detail, W - 216, 3);
+    dLines.forEach((ln, i) => ctx.fillText(ln, 112, bodyStart + i * 31));
+    y += 248;
   });
 
-  // Clean Footer
   ctx.fillStyle = "#767676";
-  ctx.font = "500 26px -apple-system, Inter, sans-serif";
-  ctx.fillText("Сформировано в RedFlag.io", 72, H - 88);
+  ctx.font = "500 25px -apple-system, Inter, sans-serif";
+  ctx.fillText("Сформировано в RedFlag.io", 72, H - 72);
 }
 
 els.openCardModalBtn.addEventListener("click", () => {
