@@ -377,17 +377,25 @@ def _build_local_analysis(vacancy: str, resume: str, mode: str) -> dict[str, Any
             }
         )
 
-    # Rewrite bullets cleanly
+    # Rewrite bullets cleanly (skip section headers and avoid duplicates)
     raw_lines = [
         ln.strip("•-—* \t")
         for ln in resume.splitlines()
-        if len(ln.strip()) > 18 and any(k in ln.lower() for k in ("делал", "помог", "участ", "работ", "заним", "управ", "след", "обща", "писал", "проект", "разраб", "вёрст", "верст"))
+        if len(ln.strip()) > 22
+        and not ln.strip().endswith(":")
+        and any(k in ln.lower() for k in ("делал", "помог", "участ", "работ", "заним", "управ", "след", "обща", "писал", "проект", "разраб", "вёрст", "верст"))
     ]
     rewritten_bullets: list[dict[str, str]] = []
+    seen_after: set[str] = set()
     top_stack = ", ".join(missing_skills[:2] or matched_skills[:2] or ["целевой стек"])
-    for ln in raw_lines[:3]:
+    for ln in raw_lines:
         improved = _rewrite_bullet_line(ln, top_stack)
+        if improved in seen_after:
+            continue
+        seen_after.add(improved)
         rewritten_bullets.append({"before": ln, "after": improved})
+        if len(rewritten_bullets) >= 3:
+            break
 
     if not rewritten_bullets:
         rewritten_bullets.append(
@@ -443,12 +451,12 @@ def _build_local_analysis(vacancy: str, resume: str, mode: str) -> dict[str, Any
 
 def _rewrite_bullet_line(line: str, stack_hint: str) -> str:
     lower = line.lower()
-    if "бот" in lower:
-        return f"Разработал и задеплоил Telegram-бота ({stack_hint}), автоматизировав обработку запросов и сократив ручную рутину на [укажи % или часы/нед]."
+    if re.search(r"(?:^|\W)(?:телеграм-?|тг-?)?бот[а-я]*(?:\W|$)", lower):
+        return f"Разработал и развернул Telegram-бота ({stack_hint}), автоматизировав обработку запросов и сократив ручную рутину на [укажи % или часы/нед]."
     if "баг" in lower or "чинил" in lower or "рефактор" in lower:
-        return f"Провёл рефакторинг и устранил критические баги в продакшене ({stack_hint}), повысив стабильность сервиса и ускорив отклик на [укажи %]."
+        return f"Провёл рефакторинг и устранил критические дефекты в продакшене ({stack_hint}), повысив стабильность сервиса и ускорив отклик на [укажи %]."
     if "вёрст" in lower or "верст" in lower or "интерфейс" in lower:
-        return f"Сверстал адаптивные интерфейсы и интегрировал REST API ({stack_hint}), обеспечив корректное отображение на мобильных и рост конверсии на [укажи %]."
+        return f"Сверстал адаптивные интерфейсы и интегрировал REST API ({stack_hint}), обеспечив корректную работу на мобильных устройствах и рост конверсии на [укажи %]."
     if "команд" in lower or "управ" in lower or "jira" in lower or "заказчик" in lower:
         return f"Координировал кросс-функциональную команду из [N] человек в Jira/Scrum: выстроил прозрачный бэклог и вывел [N] релизов в срок без срыва дедлайнов."
     clean = re.sub(r"^(помогал[а]?\s+с|участвовал[а]?\s+в|занимал[а]?сь?|делал[а]?)\s+", "", line, flags=re.IGNORECASE)
@@ -515,7 +523,7 @@ async def analyze_pair(
     )
 
     system_prompt = (
-        "Ты — карьерный аналитик RedFlag.CV. Твоя задача — одновременно вскрыть красные флаги вакансии компании "
+        "Ты — карьерный аналитик RedFlag.io. Твоя задача — одновременно вскрыть красные флаги вакансии компании "
         "и найти слабые места резюме кандидата, а затем переписать резюме под эту вакансию (не выдумывая ложный опыт; "
         "там, где нужны цифры кандидата, ставь плейсхолдер [укажи цифру]). "
         f"{tone_instruction}\n"
@@ -542,23 +550,32 @@ async def analyze_pair(
 
     user_prompt = f"=== ВАКАНСИЯ ===\n{vacancy[:6000]}\n\n=== РЕЗЮМЕ ===\n{resume[:6000]}"
 
+    last_exc: Exception | None = None
     try:
-        async with httpx.AsyncClient(timeout=28.0) as client:
-            resp = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "temperature": 0.45,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            content = payload["choices"][0]["message"]["content"]
+        content = ""
+        async with httpx.AsyncClient(timeout=35.0) as client:
+            for attempt in range(2):
+                try:
+                    resp = await client.post(
+                        url,
+                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                        json={
+                            "model": model,
+                            "temperature": 0.45,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        },
+                    )
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    content = payload["choices"][0]["message"]["content"]
+                    break
+                except (httpx.ConnectError, httpx.TimeoutException) as exc:
+                    last_exc = exc
+                    if attempt == 1:
+                        raise
             parsed = _extract_json_object(content)
 
         # Normalize required keys with safe defaults from local analysis if partial

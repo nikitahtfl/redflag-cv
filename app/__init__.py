@@ -1,1 +1,1 @@
-"""RedFlag.CV backend package."""
+"""RedFlag.io backend package."""

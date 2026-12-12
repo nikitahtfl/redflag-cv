@@ -1,10 +1,10 @@
-"""Pre-built viral vacancy + resume pairs for instant 1-click demos and TikTok recording."""
+"""Pre-built vacancy + resume examples for quick evaluation."""
 
 PRESETS = [
     {
         "id": "toxic_startup_jun",
-        "badge": "🔥 Токсичный стартап vs Джун",
-        "title": "Python-разработчик (стартап «Единорог за еду»)",
+        "badge": "Python-разработчик",
+        "title": "Python-разработчик (стартап)",
         "vacancy": (
             "Ищем заряженного Python-разработчика в молодой дружный коллектив! "
             "Мы — динамично развивающийся стартап, который меняет рынок. "
@@ -31,8 +31,8 @@ PRESETS = [
     },
     {
         "id": "ninja_frontend",
-        "badge": "💀 «Ищем ниндзю» vs Middle",
-        "title": "Frontend Ninja (React / Next.js)",
+        "badge": "Frontend-разработчик",
+        "title": "Frontend-разработчик (React / Next.js)",
         "vacancy": (
             "В продуктовую команду требуется Frontend-ниндзя, который умеет всё и не боится сложных задач!\n\n"
             "Что делать:\n"
@@ -57,7 +57,7 @@ PRESETS = [
     },
     {
         "id": "corp_product",
-        "badge": "💼 Корпорация vs Product Manager",
+        "badge": "Product Manager",
         "title": "Product Manager (Fintech / B2C)",
         "vacancy": (
             "Ищем Product Manager в направление цифровых сервисов.\n\n"
