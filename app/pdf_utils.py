@@ -4,7 +4,7 @@ from io import BytesIO
 from pypdf import PdfReader
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB safety limit
-MAX_EXTRACTED_CHARS = 18000
+MAX_EXTRACTED_CHARS = 14800
 
 
 def extract_resume_text(filename: str, data: bytes) -> str:

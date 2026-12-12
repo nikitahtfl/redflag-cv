@@ -526,11 +526,14 @@ async def analyze_pair(
         "Ты — карьерный аналитик RedFlag.io. Твоя задача — одновременно вскрыть красные флаги вакансии компании "
         "и найти слабые места резюме кандидата, а затем переписать резюме под эту вакансию (не выдумывая ложный опыт; "
         "там, где нужны цифры кандидата, ставь плейсхолдер [укажи цифру]). "
+        "Пиши строго на грамотном русском языке с корректными пробелами, без иероглифов и посторонних алфавитов "
+        "(латиница допускается только для названий технологий, метрик и терминов). "
+        "Поле verdict пиши кратко и ёмко (до 130 символов). "
         f"{tone_instruction}\n"
         "Верни СТРОГО валидный JSON без пояснений вне JSON со следующей структурой:\n"
         "{\n"
         '  "match_score": integer (0..100),\n'
-        '  "verdict": "короткий яркий вердикт в 1 предложение",\n'
+        '  "verdict": "короткий яркий вердикт в 1 предложение (до 130 символов)",\n'
         '  "matched_skills": ["навык1", ...],\n'
         '  "missing_skills": ["навык1", ...],\n'
         '  "vacancy_red_flags": [\n'
@@ -550,18 +553,26 @@ async def analyze_pair(
 
     user_prompt = f"=== ВАКАНСИЯ ===\n{vacancy[:6000]}\n\n=== РЕЗЮМЕ ===\n{resume[:6000]}"
 
-    last_exc: Exception | None = None
+    # Candidate models: on Gemini, automatically try backup Flash models if primary hits transient 503/429
+    models_to_try = [model]
+    if "generativelanguage.googleapis.com" in url:
+        for backup in ("gemini-3-flash-preview", "gemini-3.1-flash-lite"):
+            if backup not in models_to_try:
+                models_to_try.append(backup)
+
+    used_model = model
     try:
         content = ""
         async with httpx.AsyncClient(timeout=35.0) as client:
-            for attempt in range(2):
+            last_error: Exception | None = None
+            for candidate_model in models_to_try:
                 try:
                     resp = await client.post(
                         url,
                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                         json={
-                            "model": model,
-                            "temperature": 0.45,
+                            "model": candidate_model,
+                            "temperature": 0.4,
                             "messages": [
                                 {"role": "system", "content": system_prompt},
                                 {"role": "user", "content": user_prompt},
@@ -571,28 +582,49 @@ async def analyze_pair(
                     resp.raise_for_status()
                     payload = resp.json()
                     content = payload["choices"][0]["message"]["content"]
+                    used_model = candidate_model
                     break
-                except (httpx.ConnectError, httpx.TimeoutException) as exc:
-                    last_exc = exc
-                    if attempt == 1:
+                except (httpx.ConnectError, httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+                    last_error = exc
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (429, 500, 502, 503, 504):
                         raise
+                    continue
+            if not content:
+                raise last_error or RuntimeError("Empty LLM response")
             parsed = _extract_json_object(content)
 
-        # Normalize required keys with safe defaults from local analysis if partial
+        # Normalize required keys with safe defaults & type guards
         fallback = _build_local_analysis(vacancy, resume, mode)
+
+        raw_score = parsed.get("match_score", fallback["match_score"])
+        score_match = re.search(r"\d+", str(raw_score))
+        norm_score = int(score_match.group(0)) if score_match else int(fallback["match_score"])
+
+        def _str_list(val: Any, default: list[str]) -> list[str]:
+            if isinstance(val, list):
+                cleaned = [str(x).strip() for x in val if str(x).strip()]
+                return cleaned if cleaned else default
+            return default
+
+        def _dict_list(val: Any, required_key: str, default: list[dict[str, str]]) -> list[dict[str, str]]:
+            if isinstance(val, list):
+                items = [x for x in val if isinstance(x, dict) and str(x.get(required_key, "")).strip()]
+                return items if items else default
+            return default
+
         result = {
-            "engine": f"llm:{model}",
+            "engine": f"llm:{used_model}",
             "mode": mode,
-            "match_score": max(0, min(100, int(parsed.get("match_score", fallback["match_score"])))),
-            "verdict": str(parsed.get("verdict") or fallback["verdict"]),
-            "matched_skills": list(parsed.get("matched_skills") or fallback["matched_skills"]),
-            "missing_skills": list(parsed.get("missing_skills") or fallback["missing_skills"]),
-            "vacancy_red_flags": list(parsed.get("vacancy_red_flags") or fallback["vacancy_red_flags"]),
-            "resume_weaknesses": list(parsed.get("resume_weaknesses") or fallback["resume_weaknesses"]),
-            "bullet_rewrites": list(parsed.get("bullet_rewrites") or fallback["bullet_rewrites"]),
-            "tailored_summary": str(parsed.get("tailored_summary") or fallback["tailored_summary"]),
-            "rewritten_resume": str(parsed.get("rewritten_resume") or fallback["rewritten_resume"]),
-            "cover_letter": str(parsed.get("cover_letter") or fallback["cover_letter"]),
+            "match_score": max(0, min(100, norm_score)),
+            "verdict": str(parsed.get("verdict") or fallback["verdict"]).strip(),
+            "matched_skills": _str_list(parsed.get("matched_skills"), fallback["matched_skills"]),
+            "missing_skills": _str_list(parsed.get("missing_skills"), fallback["missing_skills"]),
+            "vacancy_red_flags": _dict_list(parsed.get("vacancy_red_flags"), "title", fallback["vacancy_red_flags"]),
+            "resume_weaknesses": _dict_list(parsed.get("resume_weaknesses"), "title", fallback["resume_weaknesses"]),
+            "bullet_rewrites": _dict_list(parsed.get("bullet_rewrites"), "after", fallback["bullet_rewrites"]),
+            "tailored_summary": str(parsed.get("tailored_summary") or fallback["tailored_summary"]).strip(),
+            "rewritten_resume": str(parsed.get("rewritten_resume") or fallback["rewritten_resume"]).strip(),
+            "cover_letter": str(parsed.get("cover_letter") or fallback["cover_letter"]).strip(),
         }
         return result
     except Exception as exc:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 from collections import defaultdict
 from datetime import date
@@ -11,9 +12,10 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.analyzer import analyze_pair
 from app.pdf_utils import extract_resume_text
@@ -24,7 +26,7 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="RedFlag.io", version="2.1.0")
+app = FastAPI(title="RedFlag.io", version="2.2.0")
 
 # Simple in-memory rate limiter for server-key LLM calls per IP per day
 _daily_usage: dict[tuple[str, str], int] = defaultdict(int)
@@ -34,13 +36,42 @@ CONSENT_COOKIE = "rf_cookie_consent"
 SESSION_COOKIE = "rf_session_id"
 PREF_MODE_COOKIE = "rf_mode"
 
+MIN_TEXT_CHARS = 25
+MAX_TEXT_CHARS = 15000
+
+
+def _normalize_compare(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip().lower())
+
+
+def _has_meaningful_words(text: str) -> bool:
+    return len(re.findall(r"[A-Za-zА-Яа-яЁё]{2,}", text)) >= 3
+
 
 class AnalyzeRequest(BaseModel):
-    vacancy: str = Field(..., min_length=25, max_length=15000)
-    resume: str = Field(..., min_length=25, max_length=15000)
+    vacancy: str = Field(...)
+    resume: str = Field(...)
     mode: Literal["pro", "roast"] = "pro"
     api_key: str | None = Field(default=None, max_length=300)
     provider: str | None = Field(default=None, max_length=40)
+
+    @field_validator("vacancy", "resume", mode="before")
+    @classmethod
+    def strip_text(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Ожидается текстовое значение.")
+        return value.strip()
+
+    @field_validator("vacancy", "resume")
+    @classmethod
+    def validate_bounds(cls, value: str) -> str:
+        if len(value) < MIN_TEXT_CHARS:
+            raise ValueError(f"Минимальная длина текста — {MIN_TEXT_CHARS} символов (без учёта пробелов по краям).")
+        if len(value) > MAX_TEXT_CHARS:
+            raise ValueError(f"Текст слишком длинный: максимум {MAX_TEXT_CHARS} символов.")
+        if not _has_meaningful_words(value):
+            raise ValueError("Введите осмысленный текст вакансии и резюме (минимум несколько слов).")
+        return value
 
 
 class PromoRequest(BaseModel):
@@ -51,6 +82,24 @@ class ConsentRequest(BaseModel):
     necessary: bool = True
     preferences: bool = True
     analytics: bool = False
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return a clean human-readable Russian error string instead of raw Pydantic error lists."""
+    errors = exc.errors()
+    if errors:
+        first = errors[0]
+        msg = str(first.get("msg") or "Проверьте корректность введённых данных.")
+        if msg.startswith("Value error, "):
+            msg = msg[len("Value error, "):]
+        elif "valid dictionary" in msg or "JSON decode" in msg:
+            msg = "Некорректный формат запроса."
+        elif "Input should be" in msg:
+            msg = "Указан некорректный параметр запроса."
+    else:
+        msg = "Проверьте корректность введённых данных."
+    return JSONResponse(status_code=422, content={"detail": msg})
 
 
 def _parse_consent_cookie(raw: str | None) -> dict[str, bool] | None:
@@ -67,6 +116,11 @@ def _parse_consent_cookie(raw: str | None) -> dict[str, bool] | None:
 def _is_secure_request(request: Request) -> bool:
     proto = request.headers.get("x-forwarded-proto", request.url.scheme)
     return proto == "https"
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
 
 
 @app.get("/api/health")
@@ -149,6 +203,12 @@ async def parse_resume(file: UploadFile = File(...)) -> dict[str, str]:
 async def analyze(request: Request, response: Response, body: AnalyzeRequest) -> dict[str, object]:
     global _analyses_count
 
+    if _normalize_compare(body.vacancy) == _normalize_compare(body.resume):
+        raise HTTPException(
+            status_code=400,
+            detail="В оба поля вставлен одинаковый текст. Укажите требования вакансии слева, а резюме кандидата — справа.",
+        )
+
     client_ip = request.client.host if request.client else "unknown"
     today = date.today().isoformat()
     daily_limit = int(os.getenv("DAILY_FREE_LIMIT", "25"))
@@ -176,8 +236,8 @@ async def analyze(request: Request, response: Response, body: AnalyzeRequest) ->
         )
 
     result = await analyze_pair(
-        vacancy=body.vacancy.strip(),
-        resume=body.resume.strip(),
+        vacancy=body.vacancy,
+        resume=body.resume,
         mode=body.mode,
         api_key=body.api_key,
         provider=body.provider,
